@@ -1,0 +1,63 @@
+name: Build iOS
+
+on:
+  workflow_dispatch:
+  push:
+    paths: ["**.zip", ".github/workflows/ios.yml"]
+
+env:
+  GODOT: "4.5.1"
+  APP: BuracoSemFundo
+
+jobs:
+  ios:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Extrair o projeto
+        run: |
+          mkdir projeto
+          ZIP=$(ls *.zip | head -n 1)
+          unzip -q "$ZIP" -d projeto
+          CAMINHO=$(find projeto -name project.godot | head -n 1)
+          echo "PASTA=$(dirname "$CAMINHO")" >> "$GITHUB_ENV"
+
+      - name: Instalar o Godot e os modelos de iOS
+        run: |
+          URL="https://github.com/godotengine/godot/releases/download/${GODOT}-stable"
+          curl -sSfL -o godot.zip "$URL/Godot_v${GODOT}-stable_macos.universal.zip"
+          curl -sSfL -o modelos.tpz "$URL/Godot_v${GODOT}-stable_export_templates.tpz"
+          unzip -q godot.zip
+          DESTINO="$HOME/Library/Application Support/Godot/export_templates/${GODOT}.stable"
+          mkdir -p "$DESTINO"
+          unzip -q -j modelos.tpz templates/ios.zip templates/version.txt -d "$DESTINO"
+
+      - name: Gerar o projeto do Xcode
+        run: |
+          mkdir -p saida
+          BIN="$PWD/Godot.app/Contents/MacOS/Godot"
+          "$BIN" --headless --path "$PASTA" --import
+          "$BIN" --headless --path "$PASTA" --export-release iOS "$PWD/saida/$APP.ipa"
+          test -d "saida/$APP.xcodeproj"
+
+      - name: Compilar sem assinatura
+        run: |
+          xcodebuild -project "saida/$APP.xcodeproj" -scheme "$APP" \
+            -configuration Release -sdk iphoneos -destination "generic/platform=iOS" \
+            -derivedDataPath compilado \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" CODE_SIGN_ENTITLEMENTS="" DEVELOPMENT_TEAM="" \
+            build
+
+      - name: Empacotar o IPA
+        run: |
+          mkdir Payload
+          cp -R compilado/Build/Products/Release-iphoneos/*.app Payload/
+          zip -qry "$APP-sem-assinatura.ipa" Payload
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: BuracoSemFundo-iOS
+          path: "*-sem-assinatura.ipa"
+          if-no-files-found: error
