@@ -1,0 +1,63 @@
+name: Site do jogo
+
+on:
+  workflow_dispatch:
+  push:
+    paths: ["**.zip", ".github/workflows/web.yml"]
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+env:
+  GODOT: "4.5.1"
+
+jobs:
+  site:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.publicar.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Extrair o projeto
+        run: |
+          mkdir projeto site
+          ZIP=$(ls *.zip | head -n 1)
+          unzip -q "$ZIP" -d projeto
+          CAMINHO=$(find projeto -name project.godot | head -n 1)
+          echo "PASTA=$(dirname "$CAMINHO")" >> "$GITHUB_ENV"
+
+      - name: Instalar o Godot
+        run: |
+          URL="https://github.com/godotengine/godot/releases/download/${GODOT}-stable"
+          curl -sSfL -o godot.zip "$URL/Godot_v${GODOT}-stable_linux.x86_64.zip"
+          curl -sSfL -o modelos.tpz "$URL/Godot_v${GODOT}-stable_export_templates.tpz"
+          unzip -q godot.zip
+          mv "Godot_v${GODOT}-stable_linux.x86_64" godot
+          chmod +x godot
+          DESTINO="$HOME/.local/share/godot/export_templates/${GODOT}.stable"
+          mkdir -p "$DESTINO"
+          unzip -q -j modelos.tpz templates/web_nothreads_release.zip templates/version.txt -d "$DESTINO"
+
+      - name: Exportar para web
+        run: |
+          printf '%s\n' '[preset.0]' 'name="Web"' 'platform="Web"' 'runnable=true' \
+            'export_filter="all_resources"' 'include_filter=""' 'exclude_filter="*.md"' \
+            'export_path=""' 'script_export_mode=2' '[preset.0.options]' \
+            'variant/extensions_support=false' 'variant/thread_support=false' \
+            'vram_texture_compression/for_desktop=true' 'vram_texture_compression/for_mobile=true' \
+            'html/export_icon=true' 'html/canvas_resize_policy=2' \
+            'html/focus_canvas_on_start=true' > "$PASTA/export_presets.cfg"
+          ./godot --headless --path "$PASTA" --import
+          ./godot --headless --path "$PASTA" --export-release Web "$PWD/site/index.html"
+          test -f site/index.wasm
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+      - id: publicar
+        uses: actions/deploy-pages@v4
